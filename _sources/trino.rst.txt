@@ -214,6 +214,24 @@ Flights
 
 ``flights_data4`` contains one row per flight reconstructed from the state vectors, including a compact trajectory and estimated departure and arrival airports. These are inferred from received positions and coverage; the first and last observations are not necessarily the actual takeoff and landing times. An airport can remain unknown, and a callsign is not a unique flight identifier.
 
+Since data day 2026-11-10, ``flights_data4`` is produced by a new job. Its source code is public: `opensky-batch-flights <https://github.com/openskynetwork/opensky-batch-flights>`_. Earlier days were not reprocessed. The ``day`` partition of 2026-11-09 is mixed: it holds the previous job's flights plus 5,356 flights written by the new job's first run.
+
+Compared with the previous job:
+
+* **Flight legs** are the same, except that a short turnaround is now split in two. This happens when the aircraft disappears for 4 to 10 minutes while it is within 5 km of an airport and less than 300 m above it. The result is about 1 % more flights.
+* **Airports** come from a new rule, applied to the first position (departure) and the last position (arrival) of the flight:
+
+  * within 2 km of an airport, and either on the ground or less than 300 m above it: that airport;
+  * helicopters within 10 km of a field: the nearest airport, heliport or seaplane base;
+  * above 6,000 m barometric altitude, where coverage started or ended en route: no airport;
+  * otherwise: the airport ranked first by the `PlaneQuery airport network <https://github.com/PlaneQuery/planequery-data>`_, among fixed-wing airports within 200 km (see J. Goode, `Evaluating and Improving Flight Derivation from ADS-B Data <https://symposium.opensky-network.org/preprints/papers/osn26-9326-goode.pdf>`_, 14th OpenSky Symposium).
+
+  On European flights in EUROCONTROL's Network Manager data for 2026-06-10, the share of correct airports rose from 0.854 to 0.939 for departures and from 0.868 to 0.916 for arrivals. This was measured on the flights that both jobs matched. Airports inferred where the previous job had none are less reliable, especially arrivals.
+* **Airport codes** are current OurAirports identifiers: the ICAO code where one exists, otherwise a local or OurAirports code. The previous job used an older snapshot, so the code of the same field can differ across 2026-11-10.
+* **Candidate columns** are no longer filled: the counts are 0 and the lists are empty.
+
+A horizontal distance of at most 2 km together with a vertical distance below 300 m normally means that the aircraft was seen at that airport. Larger distances normally mean that the airport was inferred.
+
 Inspect the schema before querying, especially when working with nested fields:
 
 .. code-block:: sql
@@ -242,13 +260,13 @@ The types below use Trino names: ``integer`` corresponds to ``int`` and ``varcha
         - Unix timestamp of the estimated start of the flight; may be null if departure was not observed.
       * - ``estdepartureairport``
         - ``varchar``
-        - ICAO code of the departure airport estimated from the trajectory; null if no airport could be assigned.
+        - Code of the departure airport estimated from the trajectory (OurAirports identifier since 2026-11-10); null if no airport could be assigned.
       * - ``lastseen``
         - ``integer``
         - Unix timestamp of the estimated end of the flight. This determines the ``day`` partition.
       * - ``estarrivalairport``
         - ``varchar``
-        - ICAO code of the arrival airport estimated from the trajectory; null if no airport could be assigned.
+        - Code of the arrival airport estimated from the trajectory (OurAirports identifier since 2026-11-10); null if no airport could be assigned.
       * - ``callsign``
         - ``varchar``
         - Callsign most frequently observed during the flight.
@@ -257,28 +275,28 @@ The types below use Trino names: ``integer`` corresponds to ``int`` and ``varcha
         - Compact trajectory: waypoints with ``time integer``, ``latitude double``, ``longitude double``, ``altitude double``, ``heading real``, and ``onground boolean``.
       * - ``estdepartureairporthorizdistance``
         - ``integer``
-        - Horizontal distance in metres from the first track point to the estimated departure airport.
+        - Horizontal distance in metres from the first track point (since 2026-11-10: the first position of the flight) to the estimated departure airport; null if there is no airport.
       * - ``estdepartureairportvertdistance``
         - ``integer``
-        - Vertical distance in metres from the first track point to the estimated departure airport.
+        - Vertical distance in metres from the first track point (since 2026-11-10: the first position of the flight) to the estimated departure airport; null if there is no airport.
       * - ``estarrivalairporthorizdistance``
         - ``integer``
-        - Horizontal distance in metres from the last track point to the estimated arrival airport.
+        - Horizontal distance in metres from the last track point (since 2026-11-10: the last position of the flight) to the estimated arrival airport; null if there is no airport.
       * - ``estarrivalairportvertdistance``
         - ``integer``
-        - Vertical distance in metres from the last track point to the estimated arrival airport.
+        - Vertical distance in metres from the last track point (since 2026-11-10: the last position of the flight) to the estimated arrival airport; null if there is no airport.
       * - ``departureairportcandidatescount``
         - ``integer``
-        - Number of candidate departure airports considered by the flight reconstruction.
+        - Number of other candidate departure airports considered by the flight reconstruction. Always 0 since 2026-11-10.
       * - ``arrivalairportcandidatescount``
         - ``integer``
-        - Number of candidate arrival airports considered by the flight reconstruction.
+        - Number of other candidate arrival airports considered by the flight reconstruction. Always 0 since 2026-11-10.
       * - ``otherdepartureairportcandidates``
         - ``array(row(...))``
-        - Candidate airports, each with ``icao24 varchar``, ``horizdistance integer``, and ``vertdistance integer``. The nested ``icao24`` field holds an airport ICAO code, despite its name. Distances are in metres.
+        - Candidate airports, each with ``icao24 varchar``, ``horizdistance integer``, and ``vertdistance integer``. The nested ``icao24`` field holds an airport ICAO code, despite its name. Distances are in metres. Always empty since 2026-11-10.
       * - ``otherarrivalairportcandidates``
         - ``array(row(...))``
-        - Candidate arrival airports, with the same nested fields as the departure candidates.
+        - Candidate arrival airports, with the same nested fields as the departure candidates. Always empty since 2026-11-10.
       * - ``day``
         - ``integer``
         - **Partition column.** Unix timestamp at 00:00 UTC on the day containing ``lastseen``.
@@ -1496,13 +1514,15 @@ Processing Changes
 
 The processing pipeline changed at the times below. Data from each start time onwards was produced by the new version, so results can differ across these boundaries (all times UTC):
 
-+------------------------------+------------------------------------------------+
-| Data interval start          | Change                                         |
-+==============================+================================================+
-| 2026-08-13 12:10             | ADS-B decoder fixes and state vector fixes     |
-+------------------------------+------------------------------------------------+
-| 2026-08-14 08:10             | Refactored code for better performance         |
-+------------------------------+------------------------------------------------+
++------------------------------+---------------------------------------------------------------+
+| Data interval start          | Change                                                        |
++==============================+===============================================================+
+| 2026-08-13 12:10             | ADS-B decoder fixes and state vector fixes                    |
++------------------------------+---------------------------------------------------------------+
+| 2026-08-14 08:10             | Refactored code for better performance                        |
++------------------------------+---------------------------------------------------------------+
+| 2026-11-10 00:00             | ``flights_data4``: new flights job (see :ref:`trino-flights`) |
++------------------------------+---------------------------------------------------------------+
 
 ----
 

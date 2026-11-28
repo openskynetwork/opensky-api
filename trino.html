@@ -389,6 +389,23 @@ of the hour this record belongs to.</p></td>
 <section id="flights">
 <span id="trino-flights"></span><h2>Flights<a class="headerlink" href="#flights" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">flights_data4</span></code> contains one row per flight reconstructed from the state vectors, including a compact trajectory and estimated departure and arrival airports. These are inferred from received positions and coverage; the first and last observations are not necessarily the actual takeoff and landing times. An airport can remain unknown, and a callsign is not a unique flight identifier.</p>
+<p>Since data day 2026-11-10, <code class="docutils literal notranslate"><span class="pre">flights_data4</span></code> is produced by a new job. Its source code is public: <a class="reference external" href="https://github.com/openskynetwork/opensky-batch-flights">opensky-batch-flights</a>. Earlier days were not reprocessed. The <code class="docutils literal notranslate"><span class="pre">day</span></code> partition of 2026-11-09 is mixed: it holds the previous job’s flights plus 5,356 flights written by the new job’s first run.</p>
+<p>Compared with the previous job:</p>
+<ul>
+<li><p><strong>Flight legs</strong> are the same, except that a short turnaround is now split in two. This happens when the aircraft disappears for 4 to 10 minutes while it is within 5 km of an airport and less than 300 m above it. The result is about 1 % more flights.</p></li>
+<li><p><strong>Airports</strong> come from a new rule, applied to the first position (departure) and the last position (arrival) of the flight:</p>
+<ul class="simple">
+<li><p>within 2 km of an airport, and either on the ground or less than 300 m above it: that airport;</p></li>
+<li><p>helicopters within 10 km of a field: the nearest airport, heliport or seaplane base;</p></li>
+<li><p>above 6,000 m barometric altitude, where coverage started or ended en route: no airport;</p></li>
+<li><p>otherwise: the airport ranked first by the <a class="reference external" href="https://github.com/PlaneQuery/planequery-data">PlaneQuery airport network</a>, among fixed-wing airports within 200 km (see J. Goode, <a class="reference external" href="https://symposium.opensky-network.org/preprints/papers/osn26-9326-goode.pdf">Evaluating and Improving Flight Derivation from ADS-B Data</a>, 14th OpenSky Symposium).</p></li>
+</ul>
+<p>On European flights in EUROCONTROL’s Network Manager data for 2026-06-10, the share of correct airports rose from 0.854 to 0.939 for departures and from 0.868 to 0.916 for arrivals. This was measured on the flights that both jobs matched. Airports inferred where the previous job had none are less reliable, especially arrivals.</p>
+</li>
+<li><p><strong>Airport codes</strong> are current OurAirports identifiers: the ICAO code where one exists, otherwise a local or OurAirports code. The previous job used an older snapshot, so the code of the same field can differ across 2026-11-10.</p></li>
+<li><p><strong>Candidate columns</strong> are no longer filled: the counts are 0 and the lists are empty.</p></li>
+</ul>
+<p>A horizontal distance of at most 2 km together with a vertical distance below 300 m normally means that the aircraft was seen at that airport. Larger distances normally mean that the airport was inferred.</p>
 <p>Inspect the schema before querying, especially when working with nested fields:</p>
 <div class="highlight-sql notranslate"><div class="highlight"><pre><span></span><span class="k">DESCRIBE</span><span class="w"> </span><span class="n">flights_data4</span><span class="p">;</span>
 </pre></div>
@@ -420,7 +437,7 @@ of the hour this record belongs to.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">estdepartureairport</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">varchar</span></code></p></td>
-<td><p>ICAO code of the departure airport estimated from the trajectory; null if no airport could be assigned.</p></td>
+<td><p>Code of the departure airport estimated from the trajectory (OurAirports identifier since 2026-11-10); null if no airport could be assigned.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">lastseen</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
@@ -428,7 +445,7 @@ of the hour this record belongs to.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">estarrivalairport</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">varchar</span></code></p></td>
-<td><p>ICAO code of the arrival airport estimated from the trajectory; null if no airport could be assigned.</p></td>
+<td><p>Code of the arrival airport estimated from the trajectory (OurAirports identifier since 2026-11-10); null if no airport could be assigned.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">callsign</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">varchar</span></code></p></td>
@@ -440,35 +457,35 @@ of the hour this record belongs to.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">estdepartureairporthorizdistance</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
-<td><p>Horizontal distance in metres from the first track point to the estimated departure airport.</p></td>
+<td><p>Horizontal distance in metres from the first track point (since 2026-11-10: the first position of the flight) to the estimated departure airport; null if there is no airport.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">estdepartureairportvertdistance</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
-<td><p>Vertical distance in metres from the first track point to the estimated departure airport.</p></td>
+<td><p>Vertical distance in metres from the first track point (since 2026-11-10: the first position of the flight) to the estimated departure airport; null if there is no airport.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">estarrivalairporthorizdistance</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
-<td><p>Horizontal distance in metres from the last track point to the estimated arrival airport.</p></td>
+<td><p>Horizontal distance in metres from the last track point (since 2026-11-10: the last position of the flight) to the estimated arrival airport; null if there is no airport.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">estarrivalairportvertdistance</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
-<td><p>Vertical distance in metres from the last track point to the estimated arrival airport.</p></td>
+<td><p>Vertical distance in metres from the last track point (since 2026-11-10: the last position of the flight) to the estimated arrival airport; null if there is no airport.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">departureairportcandidatescount</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
-<td><p>Number of candidate departure airports considered by the flight reconstruction.</p></td>
+<td><p>Number of other candidate departure airports considered by the flight reconstruction. Always 0 since 2026-11-10.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">arrivalairportcandidatescount</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
-<td><p>Number of candidate arrival airports considered by the flight reconstruction.</p></td>
+<td><p>Number of other candidate arrival airports considered by the flight reconstruction. Always 0 since 2026-11-10.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">otherdepartureairportcandidates</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">array(row(...))</span></code></p></td>
-<td><p>Candidate airports, each with <code class="docutils literal notranslate"><span class="pre">icao24</span> <span class="pre">varchar</span></code>, <code class="docutils literal notranslate"><span class="pre">horizdistance</span> <span class="pre">integer</span></code>, and <code class="docutils literal notranslate"><span class="pre">vertdistance</span> <span class="pre">integer</span></code>. The nested <code class="docutils literal notranslate"><span class="pre">icao24</span></code> field holds an airport ICAO code, despite its name. Distances are in metres.</p></td>
+<td><p>Candidate airports, each with <code class="docutils literal notranslate"><span class="pre">icao24</span> <span class="pre">varchar</span></code>, <code class="docutils literal notranslate"><span class="pre">horizdistance</span> <span class="pre">integer</span></code>, and <code class="docutils literal notranslate"><span class="pre">vertdistance</span> <span class="pre">integer</span></code>. The nested <code class="docutils literal notranslate"><span class="pre">icao24</span></code> field holds an airport ICAO code, despite its name. Distances are in metres. Always empty since 2026-11-10.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">otherarrivalairportcandidates</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">array(row(...))</span></code></p></td>
-<td><p>Candidate arrival airports, with the same nested fields as the departure candidates.</p></td>
+<td><p>Candidate arrival airports, with the same nested fields as the departure candidates. Always empty since 2026-11-10.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">day</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">integer</span></code></p></td>
@@ -1921,6 +1938,9 @@ Filtering on <code class="docutils literal notranslate"><span class="pre">time</
 </tr>
 <tr class="row-odd"><td><p>2026-08-14 08:10</p></td>
 <td><p>Refactored code for better performance</p></td>
+</tr>
+<tr class="row-even"><td><p>2026-11-10 00:00</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">flights_data4</span></code>: new flights job (see <a class="reference internal" href="#trino-flights"><span class="std std-ref">Flights</span></a>)</p></td>
 </tr>
 </tbody>
 </table>
