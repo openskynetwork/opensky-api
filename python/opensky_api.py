@@ -86,18 +86,29 @@ class TokenManager:
 
     def _refresh(self) -> str:
         """Fetch a new access token from the OpenSky authentication server."""
-        r = requests.post(
-            TOKEN_URL,
-            data={
-                "grant_type": "client_credentials",
-                "client_id": self._client_id,
-                "client_secret": self._client_secret,
-            },
-            timeout=15.0,
-        )
-        r.raise_for_status()
+        try:
+            r = requests.post(
+                TOKEN_URL,
+                data={
+                    "grant_type": "client_credentials",
+                    "client_id": self._client_id,
+                    "client_secret": self._client_secret,
+                },
+                timeout=15.0,
+            )
+            r.raise_for_status()
+            data = r.json()
+        except requests.RequestException as exc:
+            logger.error("Failed to refresh OAuth2 token: %s", exc)
+            raise
+        except ValueError as exc:
+            logger.error("OAuth2 token endpoint returned invalid JSON: %s", exc)
+            raise RuntimeError("OAuth2 token endpoint returned invalid JSON.") from exc
 
-        data = r.json()
+        if "access_token" not in data:
+            logger.error("OAuth2 token response missing 'access_token' field.")
+            raise RuntimeError("OAuth2 token response missing 'access_token' field.")
+
         self._token = data["access_token"]
         expires_in = data.get("expires_in", 1800)
         self._expires_at = datetime.now() + timedelta(
@@ -117,8 +128,21 @@ class TokenManager:
 
             {"clientId": "my-client", "clientSecret": "s3cr3t"}
         """
-        with open(path) as fh:
-            creds = json.load(fh)
+        try:
+            with open(path) as fh:
+                creds = json.load(fh)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in credentials file '{path}': {exc}") from exc
+
+        if not isinstance(creds, dict):
+            raise ValueError(f"Credentials file '{path}' must contain a JSON object.")
+
+        missing = [key for key in ("clientId", "clientSecret") if not creds.get(key)]
+        if missing:
+            raise ValueError(
+                f"Credentials file '{path}' is missing required key(s): {', '.join(missing)}."
+            )
+
         return cls(
             client_id=creds["clientId"],
             client_secret=creds["clientSecret"],
@@ -434,19 +458,54 @@ class OpenSkyApi:
         :rtype: dict|list|None
         """
         self._update_session_auth()
-        r = self._session.get(
-            f"{self._api_url}{url_post}",
-            params=params,
-            timeout=15.00,
-        )
+        try:
+            r = self._session.get(
+                f"{self._api_url}{url_post}",
+                params=params,
+                timeout=15.00,
+            )
+        except requests.RequestException as exc:
+            logger.warning("Request to %s failed: %s", url_post, exc)
+            raise
+
         if r.status_code == 200:
+            try:
+                data = r.json()
+            except ValueError as exc:
+                logger.warning("Invalid JSON response from %s: %s", url_post, exc)
+                return None
             self._last_requests[callee] = time.time()
-            return r.json()
+            return data
         if empty_on_404 and r.status_code == 404:
             logger.debug("404 response treated as empty result set")
             self._last_requests[callee] = time.time()
             return []
-        logger.debug(f"Response not OK. Status {r.status_code} - {r.reason}")
+        if r.status_code == 429:
+            retry_after = r.headers.get("X-Rate-Limit-Retry-After-Seconds") or r.headers.get("Retry-After")
+            if retry_after:
+                logger.warning(
+                    "Rate limit exceeded (429) for %s. Retry after %s seconds.",
+                    url_post,
+                    retry_after,
+                )
+            else:
+                logger.warning("Rate limit exceeded (429) for %s.", url_post)
+        elif r.status_code in (401, 403):
+            logger.warning(
+                "Authentication/authorization error (%s - %s) for %s.",
+                r.status_code,
+                r.reason,
+                url_post,
+            )
+        elif r.status_code >= 500:
+            logger.warning(
+                "Server error (%s - %s) for %s.",
+                r.status_code,
+                r.reason,
+                url_post,
+            )
+        else:
+            logger.debug(f"Response not OK. Status {r.status_code} - {r.reason}")
         return None
 
     def _check_rate_limit(self, time_diff_noauth, time_diff_auth, func):

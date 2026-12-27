@@ -23,9 +23,13 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 import os
+import tempfile
 import time
 from datetime import datetime
 from unittest import TestCase, skipIf
+from unittest.mock import MagicMock, patch
+
+import requests
 
 from opensky_api import FlightData, FlightTrack, OpenSkyApi, StateVector, TokenManager, Waypoint
 
@@ -326,3 +330,103 @@ class TestOpenSkyApi(TestCase):
             Exception, "The time interval must not span more than 1 UTC calendar day"
         ):
             self.api.get_departures_by_airport("EDDF", 1517184000, 1517184000 + 2 * 86400)
+
+
+class TestOpenSkyApiErrorHandling(TestCase):
+    def setUp(self):
+        self.api = OpenSkyApi()
+        self.addCleanup(self.api.close)
+
+    def test_get_json_request_exception_logs_and_reraises(self):
+        with patch.object(
+            self.api._session,
+            "get",
+            side_effect=requests.Timeout("connection timed out"),
+        ):
+            with self.assertLogs("opensky_api", level="WARNING") as cm:
+                with self.assertRaises(requests.Timeout):
+                    self.api._get_json("/states/all", self.api.get_states)
+        self.assertTrue(any("failed" in msg.lower() for msg in cm.output))
+
+    def test_get_json_invalid_json_returns_none(self):
+        mock_response = MagicMock(status_code=200)
+        mock_response.json.side_effect = ValueError("No JSON object could be decoded")
+        with patch.object(self.api._session, "get", return_value=mock_response):
+            with self.assertLogs("opensky_api", level="WARNING") as cm:
+                result = self.api._get_json("/states/all", self.api.get_states)
+        self.assertIsNone(result)
+        self.assertTrue(any("invalid json" in msg.lower() for msg in cm.output))
+
+    def test_get_json_429_logs_retry_after(self):
+        mock_response = MagicMock(
+            status_code=429,
+            reason="Too Many Requests",
+            headers={"X-Rate-Limit-Retry-After-Seconds": "42"},
+        )
+        with patch.object(self.api._session, "get", return_value=mock_response):
+            with self.assertLogs("opensky_api", level="WARNING") as cm:
+                result = self.api._get_json("/states/all", self.api.get_states)
+        self.assertIsNone(result)
+        self.assertTrue(any("429" in msg and "42" in msg for msg in cm.output))
+
+    def test_get_json_401_logs_warning(self):
+        mock_response = MagicMock(
+            status_code=401,
+            reason="Unauthorized",
+            headers={},
+        )
+        with patch.object(self.api._session, "get", return_value=mock_response):
+            with self.assertLogs("opensky_api", level="WARNING") as cm:
+                result = self.api._get_json("/states/all", self.api.get_states)
+        self.assertIsNone(result)
+        self.assertTrue(any("401" in msg for msg in cm.output))
+
+    def test_get_json_500_logs_warning(self):
+        mock_response = MagicMock(
+            status_code=500,
+            reason="Internal Server Error",
+            headers={},
+        )
+        with patch.object(self.api._session, "get", return_value=mock_response):
+            with self.assertLogs("opensky_api", level="WARNING") as cm:
+                result = self.api._get_json("/states/all", self.api.get_states)
+        self.assertIsNone(result)
+        self.assertTrue(any("500" in msg for msg in cm.output))
+
+    def test_token_manager_from_json_file_invalid_json(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tmp:
+            tmp.write("{invalid json")
+            tmp_path = tmp.name
+        try:
+            with self.assertRaisesRegex(ValueError, "Invalid JSON in credentials file"):
+                TokenManager.from_json_file(tmp_path)
+        finally:
+            os.remove(tmp_path)
+
+    def test_token_manager_from_json_file_missing_keys(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tmp:
+            tmp.write('{"clientId": "only-id"}')
+            tmp_path = tmp.name
+        try:
+            with self.assertRaisesRegex(ValueError, "missing required key.*clientSecret"):
+                TokenManager.from_json_file(tmp_path)
+        finally:
+            os.remove(tmp_path)
+
+    def test_token_manager_refresh_missing_access_token(self):
+        tm = TokenManager("id", "secret")
+        mock_response = MagicMock()
+        mock_response.raise_for_status.return_value = None
+        mock_response.json.return_value = {"expires_in": 1800}
+        with patch("opensky_api.requests.post", return_value=mock_response):
+            with self.assertRaisesRegex(RuntimeError, "missing 'access_token'"):
+                tm._refresh()
+
+    def test_token_manager_refresh_invalid_json(self):
+        tm = TokenManager("id", "secret")
+        mock_response = MagicMock()
+        mock_response.raise_for_status.return_value = None
+        mock_response.json.side_effect = ValueError("bad json")
+        with patch("opensky_api.requests.post", return_value=mock_response):
+            with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+                tm._refresh()
