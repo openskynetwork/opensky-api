@@ -58,6 +58,7 @@
 <li class="toctree-l3"><a class="reference internal" href="#units">Units</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#example-query">Example Query</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#timestamps-data-retention">Timestamps &amp; Data Retention</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#state-vectors-before-2016">State Vectors Before 2016</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#flights">Flights</a><ul>
@@ -212,9 +213,9 @@
 <li><p>The <code class="docutils literal notranslate"><span class="pre">--external-authentication</span></code> flag causes a browser window to open so you can log in via the OpenSky website. You must use the same account in the web interface as in the CLI command.</p></li>
 </ul>
 </div>
+</section>
+</section>
 <hr class="docutils" />
-</section>
-</section>
 <section id="exploring-the-database">
 <span id="trino-exploring"></span><h2>Exploring the Database<a class="headerlink" href="#exploring-the-database" title="Link to this heading">¶</a></h2>
 <p>List all available tables:</p>
@@ -254,14 +255,16 @@
 </tr>
 <tr class="row-even"><td><p>state_vectors_data4</p></td>
 </tr>
-<tr class="row-odd"><td><p>velocity_data4</p></td>
+<tr class="row-odd"><td><p>state_vectors_v3_as_data4</p></td>
+</tr>
+<tr class="row-even"><td><p>velocity_data4</p></td>
 </tr>
 </tbody>
 </table>
 <p>The <code class="docutils literal notranslate"><span class="pre">_data4</span></code> suffix identifies the fourth implementation of the batch layer. Earlier versions are deprecated.</p>
 <p>If you are familiar with SSR Mode S downlink communications, the table names should be self-explanatory. For a comprehensive introduction to SSR Mode S, see Christian Wolff’s <a class="reference external" href="https://www.radartutorial.eu/">radar tutorial</a>. That said, most users only need the <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code> table, which is covered in detail below.</p>
-<hr class="docutils" />
 </section>
+<hr class="docutils" />
 <section id="state-vectors">
 <span id="trino-state-vectors"></span><h2>State Vectors<a class="headerlink" href="#state-vectors" title="Link to this heading">¶</a></h2>
 <p>State vectors are the most commonly used table. They summarise position, velocity, and status information derived from all raw Mode S messages. Inspect the schema with:</p>
@@ -382,10 +385,31 @@ of the hour this record belongs to.</p></td>
 <div class="highlight-sql notranslate"><div class="highlight"><pre><span></span><span class="k">AND</span><span class="w"> </span><span class="k">time</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">lastcontact</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">15</span>
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code> has unlimited retention since 2013, <code class="docutils literal notranslate"><span class="pre">flights_data4</span></code> since 2016. Other tables contain data for fewer years.</p>
+<p>State vectors have unlimited retention. <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code> holds data from 2016-01-01 onwards, plus 14 to 16 June 2013. Earlier state vectors are in <code class="docutils literal notranslate"><span class="pre">state_vectors_v3_as_data4</span></code> (see <a class="reference internal" href="#trino-state-vectors-before-2016"><span class="std std-ref">State Vectors Before 2016</span></a>). <code class="docutils literal notranslate"><span class="pre">flights_data4</span></code> starts in 2016. Other tables contain data for fewer years.</p>
+</section>
+<section id="state-vectors-before-2016">
+<span id="trino-state-vectors-before-2016"></span><h3>State Vectors Before 2016<a class="headerlink" href="#state-vectors-before-2016" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">state_vectors_v3_as_data4</span></code> serves state vectors from 2013-06-14 to 2017-03-05, computed by an earlier version of the batch layer. The raw messages of those years no longer exist, so this data cannot be recomputed with the current method. The view has the columns of <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code> plus two more: <code class="docutils literal notranslate"><span class="pre">day</span></code> (the UTC midnight of the row’s day, as a Unix timestamp) and <code class="docutils literal notranslate"><span class="pre">source</span></code> (always <code class="docutils literal notranslate"><span class="pre">v3-adsb-only</span></code>).</p>
+<p>The data differs from <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code>:</p>
+<ul class="simple">
+<li><p>It is derived from ADS-B messages only. <code class="docutils literal notranslate"><span class="pre">alert</span></code>, <code class="docutils literal notranslate"><span class="pre">spi</span></code>, <code class="docutils literal notranslate"><span class="pre">squawk</span></code>, <code class="docutils literal notranslate"><span class="pre">geoaltitude</span></code> and <code class="docutils literal notranslate"><span class="pre">serials</span></code> are always <code class="docutils literal notranslate"><span class="pre">NULL</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">lastcontact</span></code> is approximated as the later of the last position update and the last velocity update.</p></li>
+<li><p>It has fewer rows and aircraft. In a sample hour of 2016 it had about 56 % of the rows and 71 % of the aircraft of <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code>. Where both tables have a state vector for the same aircraft and second, the values are nearly identical.</p></li>
+</ul>
+<p>Use <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code> for 2016 and later, and this view only for earlier dates.</p>
+<p>Every query must filter on <code class="docutils literal notranslate"><span class="pre">day</span></code>. A filter on <code class="docutils literal notranslate"><span class="pre">hour</span></code> alone is rejected, because <code class="docutils literal notranslate"><span class="pre">hour</span></code> is computed in this view:</p>
+<div class="highlight-sql notranslate"><div class="highlight"><pre><span></span><span class="k">SELECT</span><span class="w"> </span><span class="n">icao24</span><span class="p">,</span><span class="w"> </span><span class="n">callsign</span><span class="p">,</span><span class="w"> </span><span class="k">time</span><span class="p">,</span><span class="w"> </span><span class="n">lat</span><span class="p">,</span><span class="w"> </span><span class="n">lon</span><span class="p">,</span><span class="w"> </span><span class="n">baroaltitude</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">state_vectors_v3_as_data4</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="k">day</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1434326400</span><span class="w">                      </span><span class="c1">-- 2015-06-15</span>
+<span class="w">  </span><span class="k">AND</span><span class="w"> </span><span class="n">hour</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1434369600</span><span class="w">                     </span><span class="c1">-- 12:00 UTC</span>
+<span class="w">  </span><span class="k">AND</span><span class="w"> </span><span class="k">time</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">lastcontact</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="mi">15</span>
+<span class="k">LIMIT</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
+</pre></div>
+</div>
+<p>There is no data for 2014-02-07 to 2014-03-31, 2014-04-21, 2014-05-12, 2014-07-02, 2014-07-26 to 2014-07-27, 2015-08-15 to 2015-08-16 and 2016-09-16. The days 2014-04-20 and 2014-05-11 are incomplete.</p>
+</section>
+</section>
 <hr class="docutils" />
-</section>
-</section>
 <section id="flights">
 <span id="trino-flights"></span><h2>Flights<a class="headerlink" href="#flights" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">flights_data4</span></code> contains one row per flight reconstructed from the state vectors, including a compact trajectory and estimated departure and arrival airports. These are inferred from received positions and coverage; the first and last observations are not necessarily the actual takeoff and landing times. An airport can remain unknown, and a callsign is not a unique flight identifier.</p>
@@ -506,9 +530,9 @@ of the hour this record belongs to.</p></td>
 </pre></div>
 </div>
 <p>For a departure-time search, include subsequent arrival-day partitions as necessary: a flight can end on the next UTC day. A filter on <code class="docutils literal notranslate"><span class="pre">firstseen</span></code> or <code class="docutils literal notranslate"><span class="pre">lastseen</span></code> alone does not replace the required <code class="docutils literal notranslate"><span class="pre">day</span></code> filter; see <a class="reference internal" href="#trino-performance"><span class="std std-ref">Tools &amp; Performance Considerations</span></a>.</p>
+</section>
+</section>
 <hr class="docutils" />
-</section>
-</section>
 <section id="the-other-tables">
 <span id="trino-other-tables"></span><h2>The Other Tables<a class="headerlink" href="#the-other-tables" title="Link to this heading">¶</a></h2>
 <p>Most tables other than <code class="docutils literal notranslate"><span class="pre">state_vectors_data4</span></code> contain the columns <code class="docutils literal notranslate"><span class="pre">mintime</span></code>, <code class="docutils literal notranslate"><span class="pre">maxtime</span></code>, and <code class="docutils literal notranslate"><span class="pre">msgcount</span></code>, which summarise duplicate messages:</p>
@@ -1755,10 +1779,10 @@ of the hour this record belongs to.</p></td>
 <span class="k">LIMIT</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span>
 </pre></div>
 </div>
+</section>
+</section>
+</section>
 <hr class="docutils" />
-</section>
-</section>
-</section>
 <section id="tools-performance-considerations">
 <span id="trino-performance"></span><h2>Tools &amp; Performance Considerations<a class="headerlink" href="#tools-performance-considerations" title="Link to this heading">¶</a></h2>
 <div class="admonition danger">
@@ -1821,9 +1845,9 @@ Filtering on <code class="docutils literal notranslate"><span class="pre">time</
 <section id="killing-queries">
 <h3>Killing Queries<a class="headerlink" href="#killing-queries" title="Link to this heading">¶</a></h3>
 <p>If your process is stuck or running an unintended query, open the <a class="reference external" href="https://trino.opensky-network.org/ui/">Trino UI</a>, filter by your username, navigate to the query subpage, and click <strong>KILL</strong> in the top-right corner.</p>
+</section>
+</section>
 <hr class="docutils" />
-</section>
-</section>
 <section id="useful-query-examples">
 <span id="trino-examples"></span><h2>Useful Query Examples<a class="headerlink" href="#useful-query-examples" title="Link to this heading">¶</a></h2>
 <p>The examples below are illustrative. For production use, consider the <a class="reference external" href="https://traffic-viz.github.io/">traffic</a> and <a class="reference external" href="https://mode-s.org/pyopensky/">pyOpenSky</a> libraries, which handle many of these patterns for you.</p>
@@ -1880,9 +1904,9 @@ Filtering on <code class="docutils literal notranslate"><span class="pre">time</
 <span class="w">  </span><span class="k">AND</span><span class="w"> </span><span class="n">hour</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1493892000</span><span class="p">;</span>
 </pre></div>
 </div>
+</section>
+</section>
 <hr class="docutils" />
-</section>
-</section>
 <section id="known-data-gaps">
 <span id="trino-data-gaps"></span><h2>Known Data Gaps<a class="headerlink" href="#known-data-gaps" title="Link to this heading">¶</a></h2>
 <p>Due to outages, some historical data was permanently lost. Exclude the periods below from your research to ensure accuracy (all times UTC):</p>

@@ -106,6 +106,8 @@ The following datasets are covered in this guide. Use ``SHOW TABLES`` to check t
 +----------------------------------+
 | state_vectors_data4              |
 +----------------------------------+
+| state_vectors_v3_as_data4        |
++----------------------------------+
 | velocity_data4                   |
 +----------------------------------+
 
@@ -203,7 +205,35 @@ OpenSky retains state vectors for up to 300 seconds after an aircraft leaves cov
 
    AND time - lastcontact <= 15
 
-``state_vectors_data4`` has unlimited retention since 2013, ``flights_data4`` since 2016. Other tables contain data for fewer years.
+State vectors have unlimited retention. ``state_vectors_data4`` holds data from 2016-01-01 onwards, plus 14 to 16 June 2013. Earlier state vectors are in ``state_vectors_v3_as_data4`` (see :ref:`trino-state-vectors-before-2016`). ``flights_data4`` starts in 2016. Other tables contain data for fewer years.
+
+.. _trino-state-vectors-before-2016:
+
+State Vectors Before 2016
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``state_vectors_v3_as_data4`` serves state vectors from 2013-06-14 to 2017-03-05, computed by an earlier version of the batch layer. The raw messages of those years no longer exist, so this data cannot be recomputed with the current method. The view has the columns of ``state_vectors_data4`` plus two more: ``day`` (the UTC midnight of the row's day, as a Unix timestamp) and ``source`` (always ``v3-adsb-only``).
+
+The data differs from ``state_vectors_data4``:
+
+- It is derived from ADS-B messages only. ``alert``, ``spi``, ``squawk``, ``geoaltitude`` and ``serials`` are always ``NULL``.
+- ``lastcontact`` is approximated as the later of the last position update and the last velocity update.
+- It has fewer rows and aircraft. In a sample hour of 2016 it had about 56 % of the rows and 71 % of the aircraft of ``state_vectors_data4``. Where both tables have a state vector for the same aircraft and second, the values are nearly identical.
+
+Use ``state_vectors_data4`` for 2016 and later, and this view only for earlier dates.
+
+Every query must filter on ``day``. A filter on ``hour`` alone is rejected, because ``hour`` is computed in this view:
+
+.. code-block:: sql
+
+   SELECT icao24, callsign, time, lat, lon, baroaltitude
+   FROM state_vectors_v3_as_data4
+   WHERE day = 1434326400                      -- 2015-06-15
+     AND hour = 1434369600                     -- 12:00 UTC
+     AND time - lastcontact <= 15
+   LIMIT 10;
+
+There is no data for 2014-02-07 to 2014-03-31, 2014-04-21, 2014-05-12, 2014-07-02, 2014-07-26 to 2014-07-27, 2015-08-15 to 2015-08-16 and 2016-09-16. The days 2014-04-20 and 2014-05-11 are incomplete.
 
 ----
 
