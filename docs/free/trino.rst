@@ -462,9 +462,9 @@ The table combines two generations of the FLARM radio protocol. The ``source`` c
       * - ``recovered``
         - 2024-04-30 to 2026-08-31
         - Current FLARM protocol, decoded from the raw archive.
-      * - ``NULL``
+      * - ``live`` or ``NULL``
         - since 2026-08-31
-        - Current FLARM protocol, decoded continuously. The first hours carry a ``decoderversion`` but no ``source``.
+        - Current FLARM protocol, received intact. ``live`` marks the first hours; continuously decoded rows have ``NULL``.
 
 There is no data between 2023-12-02 and 2024-04-30. Shorter gaps exist throughout; in the first period, 2018-10-18 to 2018-11-19 (except 2018-11-13) and 2019-12-17 to 2019-12-20 are missing completely. The number of receivers changes over time, so row counts do not measure traffic.
 
@@ -652,7 +652,7 @@ Schema
         - Normalised 24-byte FLARM radio payload.
       * - ``source``
         - ``varchar``
-        - How the row was produced: ``legacy``, ``recovered``, or ``NULL`` for continuously decoded data. See *Coverage* above.
+        - How the row was produced: ``legacy``, ``recovered``, ``live``, or ``NULL`` for continuously decoded data. See *Coverage* above.
       * - ``decoderversion``
         - ``varchar``
         - Decoder used, if recorded: ``FlarmMessageV6`` for the previous protocol, ``libflarm-0.2.1`` for the current one.
