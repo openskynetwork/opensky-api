@@ -440,12 +440,50 @@ Decoded FLARM Messages (``flarm_decoded``)
 
 Each row represents a decoded reception, rather than a fused state vector or a Mode S de-duplication group. The table has no ``mintime``, ``maxtime``, or ``msgcount`` columns. Receptions failing the CRC check, lacking the raw message or receiver position, failing to decode, or yielding a position more than 150 km from the receiver are excluded. The identifier namespace differs from ADS-B: do not join on ``icao24`` alone without checking ``radioidentifiertype``.
 
-.. code-block:: sql
+One transmission often produces several rows: one per receiver, and sometimes two from the same receiver when it decoded the same burst twice. Group by ``icao24``, ``timeatplane`` and ``rawmessage`` to count transmissions.
 
-   DESCRIBE flarm_decoded;
+Coverage
+""""""""
+
+The table combines two generations of the FLARM radio protocol. The ``source`` column tells how a row was produced:
+
+.. container:: wy-table-responsive
+
+   .. list-table::
+      :header-rows: 1
+      :widths: 22 30 48
+
+      * - ``source``
+        - Period (UTC)
+        - Content
+      * - ``legacy``
+        - 2018-09-11 to 2023-12-02
+        - Previous FLARM protocol, decoded from the raw archive. A few rows have earlier transmission times because the messages reached the server late.
+      * - ``recovered``
+        - 2024-04-30 to 2026-08-31
+        - Current FLARM protocol, decoded from the raw archive.
+      * - ``live`` or ``NULL``
+        - since 2026-08-31
+        - Current FLARM protocol, received intact. ``live`` marks the first hours; continuously decoded rows have ``NULL``.
+
+There is no data between 2023-12-02 and 2024-04-30. Shorter gaps exist throughout; in the first period, 2018-10-18 to 2018-11-19 (except 2018-11-13) and 2019-12-17 to 2019-12-20 are missing completely. The number of receivers changes over time, so row counts do not measure traffic.
+
+Rows from 2018 to 2023
+""""""""""""""""""""""
+
+The previous protocol differs from the current one in ways that matter for analysis:
+
+* **Position lead.** Positions are transmitted as a prediction about two seconds ahead. Compared with ADS-B from the same aircraft, ``latitude`` and ``longitude`` fit the time ``timeatplane + 2`` best (median difference about 10 m, against roughly 100 m at ``timeatplane``). Values are stored as transmitted.
+* **Missing fields.** The previous protocol has no equivalent for these columns, which are ``NULL``: ``messagetype``, ``urgency``, ``icaoext``, ``messagetypeext``, ``version``, ``versionmax``, ``flarmtime``, ``turnrate``, ``accposhor``, ``accposver``, ``accvel``, ``sil``, ``sda`` and ``nic``. ``rawudppacket`` is ``NULL`` as well.
+* **Receiver clocks.** For about 0.3% of the rows the receiver clock was wrong by more than a minute, and ``timeatplane`` is based on ``timeatserver`` instead. It can then be several seconds late. These rows satisfy ``abs("timestamp" - timeatplane) > 64``; use differences of ``timestamp`` for the time between two of them from the same receiver.
+* **Test data.** The receiver ``TEST`` contains simulated aircraft on 2021-10-26 (positions near 43° N 33° E and 45° N 25° W). Exclude that receiver when using this day.
 
 Schema
 """"""
+
+.. code-block:: sql
+
+   DESCRIBE flarm_decoded;
 
 .. container:: wy-table-responsive
 
@@ -527,7 +565,7 @@ Schema
         - Complete raw OGN UDP packet, if retained in the envelope.
       * - ``decodedtimestamp``
         - ``double``
-        - Unix transmission timestamp used for decoding; currently the same value as ``timeatplane``.
+        - Unix transmission timestamp used for decoding; the same time as ``timeatplane``.
       * - ``icao24``
         - ``varchar``
         - Raw 24-bit radio identifier as lowercase hexadecimal. Interpret it together with ``radioidentifiertype``; it is not always an ICAO transponder address.
@@ -612,6 +650,12 @@ Schema
       * - ``payload``
         - ``varbinary``
         - Normalised 24-byte FLARM radio payload.
+      * - ``source``
+        - ``varchar``
+        - How the row was produced: ``legacy``, ``recovered``, ``live``, or ``NULL`` for continuously decoded data. See *Coverage* above.
+      * - ``decoderversion``
+        - ``varchar``
+        - Decoder used, if recorded: ``FlarmMessageV6`` for the previous protocol, ``libflarm-0.2.1`` for the current one.
 
 Example Query
 """""""""""""

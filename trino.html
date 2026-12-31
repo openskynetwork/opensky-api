@@ -70,6 +70,8 @@
 <li class="toctree-l3"><a class="reference internal" href="#ads-c-state-vectors-readsb-adsc-sv">ADS-C State Vectors (<code class="docutils literal notranslate"><span class="pre">readsb_adsc_sv</span></code>)</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#mlat-state-vectors-readsb-mlat-sv">MLAT State Vectors (<code class="docutils literal notranslate"><span class="pre">readsb_mlat_sv</span></code>)</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#decoded-flarm-messages-flarm-decoded">Decoded FLARM Messages (<code class="docutils literal notranslate"><span class="pre">flarm_decoded</span></code>)</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#coverage">Coverage</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#rows-from-2018-to-2023">Rows from 2018 to 2023</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#id5">Schema</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#id6">Example Query</a></li>
 </ul>
@@ -651,11 +653,56 @@ of the hour this record belongs to.</p></td>
 <span id="trino-flarm"></span><h3>Decoded FLARM Messages (<code class="docutils literal notranslate"><span class="pre">flarm_decoded</span></code>)<a class="headerlink" href="#decoded-flarm-messages-flarm-decoded" title="Link to this heading">¶</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">flarm_decoded</span></code> contains decoded FLARM traffic received through the Open Glider Network (OGN), together with the original reception metadata. It supports research on gliders and other low-altitude traffic that may not appear in ADS-B state vectors. Further reading: <a class="reference external" href="https://doi.org/10.1109/DASC58513.2023.10311202">OpenSky Report 2023: Low Altitude Traffic Awareness for Light Aircraft with FLARM</a>.</p>
 <p>Each row represents a decoded reception, rather than a fused state vector or a Mode S de-duplication group. The table has no <code class="docutils literal notranslate"><span class="pre">mintime</span></code>, <code class="docutils literal notranslate"><span class="pre">maxtime</span></code>, or <code class="docutils literal notranslate"><span class="pre">msgcount</span></code> columns. Receptions failing the CRC check, lacking the raw message or receiver position, failing to decode, or yielding a position more than 150 km from the receiver are excluded. The identifier namespace differs from ADS-B: do not join on <code class="docutils literal notranslate"><span class="pre">icao24</span></code> alone without checking <code class="docutils literal notranslate"><span class="pre">radioidentifiertype</span></code>.</p>
+<p>One transmission often produces several rows: one per receiver, and sometimes two from the same receiver when it decoded the same burst twice. Group by <code class="docutils literal notranslate"><span class="pre">icao24</span></code>, <code class="docutils literal notranslate"><span class="pre">timeatplane</span></code> and <code class="docutils literal notranslate"><span class="pre">rawmessage</span></code> to count transmissions.</p>
+<section id="coverage">
+<h4>Coverage<a class="headerlink" href="#coverage" title="Link to this heading">¶</a></h4>
+<p>The table combines two generations of the FLARM radio protocol. The <code class="docutils literal notranslate"><span class="pre">source</span></code> column tells how a row was produced:</p>
+<div class="wy-table-responsive docutils container">
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 22.0%" />
+<col style="width: 30.0%" />
+<col style="width: 48.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></th>
+<th class="head"><p>Period (UTC)</p></th>
+<th class="head"><p>Content</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">legacy</span></code></p></td>
+<td><p>2018-09-11 to 2023-12-02</p></td>
+<td><p>Previous FLARM protocol, decoded from the raw archive. A few rows have earlier transmission times because the messages reached the server late.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">recovered</span></code></p></td>
+<td><p>2024-04-30 to 2026-08-31</p></td>
+<td><p>Current FLARM protocol, decoded from the raw archive.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">live</span></code> or <code class="docutils literal notranslate"><span class="pre">NULL</span></code></p></td>
+<td><p>since 2026-08-31</p></td>
+<td><p>Current FLARM protocol, received intact. <code class="docutils literal notranslate"><span class="pre">live</span></code> marks the first hours; continuously decoded rows have <code class="docutils literal notranslate"><span class="pre">NULL</span></code>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>There is no data between 2023-12-02 and 2024-04-30. Shorter gaps exist throughout; in the first period, 2018-10-18 to 2018-11-19 (except 2018-11-13) and 2019-12-17 to 2019-12-20 are missing completely. The number of receivers changes over time, so row counts do not measure traffic.</p>
+</section>
+<section id="rows-from-2018-to-2023">
+<h4>Rows from 2018 to 2023<a class="headerlink" href="#rows-from-2018-to-2023" title="Link to this heading">¶</a></h4>
+<p>The previous protocol differs from the current one in ways that matter for analysis:</p>
+<ul class="simple">
+<li><p><strong>Position lead.</strong> Positions are transmitted as a prediction about two seconds ahead. Compared with ADS-B from the same aircraft, <code class="docutils literal notranslate"><span class="pre">latitude</span></code> and <code class="docutils literal notranslate"><span class="pre">longitude</span></code> fit the time <code class="docutils literal notranslate"><span class="pre">timeatplane</span> <span class="pre">+</span> <span class="pre">2</span></code> best (median difference about 10 m, against roughly 100 m at <code class="docutils literal notranslate"><span class="pre">timeatplane</span></code>). Values are stored as transmitted.</p></li>
+<li><p><strong>Missing fields.</strong> The previous protocol has no equivalent for these columns, which are <code class="docutils literal notranslate"><span class="pre">NULL</span></code>: <code class="docutils literal notranslate"><span class="pre">messagetype</span></code>, <code class="docutils literal notranslate"><span class="pre">urgency</span></code>, <code class="docutils literal notranslate"><span class="pre">icaoext</span></code>, <code class="docutils literal notranslate"><span class="pre">messagetypeext</span></code>, <code class="docutils literal notranslate"><span class="pre">version</span></code>, <code class="docutils literal notranslate"><span class="pre">versionmax</span></code>, <code class="docutils literal notranslate"><span class="pre">flarmtime</span></code>, <code class="docutils literal notranslate"><span class="pre">turnrate</span></code>, <code class="docutils literal notranslate"><span class="pre">accposhor</span></code>, <code class="docutils literal notranslate"><span class="pre">accposver</span></code>, <code class="docutils literal notranslate"><span class="pre">accvel</span></code>, <code class="docutils literal notranslate"><span class="pre">sil</span></code>, <code class="docutils literal notranslate"><span class="pre">sda</span></code> and <code class="docutils literal notranslate"><span class="pre">nic</span></code>. <code class="docutils literal notranslate"><span class="pre">rawudppacket</span></code> is <code class="docutils literal notranslate"><span class="pre">NULL</span></code> as well.</p></li>
+<li><p><strong>Receiver clocks.</strong> For about 0.3% of the rows the receiver clock was wrong by more than a minute, and <code class="docutils literal notranslate"><span class="pre">timeatplane</span></code> is based on <code class="docutils literal notranslate"><span class="pre">timeatserver</span></code> instead. It can then be several seconds late. These rows satisfy <code class="docutils literal notranslate"><span class="pre">abs(&quot;timestamp&quot;</span> <span class="pre">-</span> <span class="pre">timeatplane)</span> <span class="pre">&gt;</span> <span class="pre">64</span></code>; use differences of <code class="docutils literal notranslate"><span class="pre">timestamp</span></code> for the time between two of them from the same receiver.</p></li>
+<li><p><strong>Test data.</strong> The receiver <code class="docutils literal notranslate"><span class="pre">TEST</span></code> contains simulated aircraft on 2021-10-26 (positions near 43° N 33° E and 45° N 25° W). Exclude that receiver when using this day.</p></li>
+</ul>
+</section>
+<section id="id5">
+<h4>Schema<a class="headerlink" href="#id5" title="Link to this heading">¶</a></h4>
 <div class="highlight-sql notranslate"><div class="highlight"><pre><span></span><span class="k">DESCRIBE</span><span class="w"> </span><span class="n">flarm_decoded</span><span class="p">;</span>
 </pre></div>
 </div>
-<section id="id5">
-<h4>Schema<a class="headerlink" href="#id5" title="Link to this heading">¶</a></h4>
 <div class="wy-table-responsive docutils container">
 <table class="docutils align-default">
 <colgroup>
@@ -764,7 +811,7 @@ of the hour this record belongs to.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">decodedtimestamp</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">double</span></code></p></td>
-<td><p>Unix transmission timestamp used for decoding; currently the same value as <code class="docutils literal notranslate"><span class="pre">timeatplane</span></code>.</p></td>
+<td><p>Unix transmission timestamp used for decoding; the same time as <code class="docutils literal notranslate"><span class="pre">timeatplane</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">icao24</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">varchar</span></code></p></td>
@@ -877,6 +924,14 @@ of the hour this record belongs to.</p></td>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">payload</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">varbinary</span></code></p></td>
 <td><p>Normalised 24-byte FLARM radio payload.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">varchar</span></code></p></td>
+<td><p>How the row was produced: <code class="docutils literal notranslate"><span class="pre">legacy</span></code>, <code class="docutils literal notranslate"><span class="pre">recovered</span></code>, <code class="docutils literal notranslate"><span class="pre">live</span></code>, or <code class="docutils literal notranslate"><span class="pre">NULL</span></code> for continuously decoded data. See <em>Coverage</em> above.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">decoderversion</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">varchar</span></code></p></td>
+<td><p>Decoder used, if recorded: <code class="docutils literal notranslate"><span class="pre">FlarmMessageV6</span></code> for the previous protocol, <code class="docutils literal notranslate"><span class="pre">libflarm-0.2.1</span></code> for the current one.</p></td>
 </tr>
 </tbody>
 </table>
